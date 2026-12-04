@@ -10,7 +10,14 @@ from pathlib import Path
 from dotenv import load_dotenv
 from flask import Flask, Response, jsonify, render_template, request, stream_with_context
 
-from src.db import delete_generation, get_generation, init_db, list_generations, save_generation
+from src.db import (
+    delete_generation,
+    get_generation,
+    init_db,
+    list_generations,
+    rename_generation,
+    save_generation,
+)
 from src.graph import iter_pipeline, run_pipeline
 from src.llm_factory import DEFAULT_GEMINI_CLEAN_MODEL, get_available_providers
 
@@ -74,6 +81,19 @@ def api_history_detail(record_id: int):
     if record is None:
         return jsonify({"error": f"History record {record_id} not found."}), 404
     return jsonify(record)
+
+
+@app.patch("/api/history/<int:record_id>")
+def api_history_rename(record_id: int):
+    """Rename a saved history record's display title."""
+    payload = request.get_json(silent=True) or {}
+    if "video_title" not in payload:
+        return jsonify({"error": "Missing 'video_title' field."}), 400
+    new_title = str(payload.get("video_title") or "").strip()
+    updated = rename_generation(record_id, new_title)
+    if not updated:
+        return jsonify({"error": f"History record {record_id} not found."}), 404
+    return jsonify({"id": record_id, "video_title": new_title or None})
 
 
 @app.delete("/api/history/<int:record_id>")

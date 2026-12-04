@@ -9,7 +9,7 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from app import app
-from src.db import delete_generation, get_generation, list_generations, save_generation
+from src.db import delete_generation, get_generation, list_generations, rename_generation, save_generation
 from src.graph import (
     chunk_text,
     estimate_node_durations,
@@ -176,6 +176,10 @@ def test_sqlite_history_crud():
     assert full is not None
     assert full["raw_transcript"] == "Raw transcript body"
     assert full["pine_script"].startswith("//@version=5")
+
+    assert rename_generation(row_id, "EMA 20/50 Strategy") is True
+    renamed_list = list_generations()
+    assert renamed_list[0]["video_title"] == "EMA 20/50 Strategy"
 
     assert delete_generation(row_id) is True
     assert get_generation(row_id) is None
@@ -484,6 +488,14 @@ def test_flask_generate_stream_and_history_endpoints(monkeypatch):
 
     hist_detail = client.get(f"/api/history/{history_id}").get_json()
     assert hist_detail["raw_transcript"] == "Raw stream transcript"
+
+    rename_resp = client.patch(
+        f"/api/history/{history_id}",
+        json={"video_title": "My Custom Strategy Name"},
+    )
+    assert rename_resp.status_code == 200
+    assert rename_resp.get_json()["video_title"] == "My Custom Strategy Name"
+    assert client.get("/api/history").get_json()["items"][0]["video_title"] == "My Custom Strategy Name"
 
     # Also verify error runs are recorded in SQLite and returned via SSE
     def fake_iter_err(

@@ -555,6 +555,21 @@ pre {
   gap: 0.45rem;
 }
 
+.history-rename-form {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+  margin-top: 0.35rem;
+}
+
+.history-rename-input {
+  flex: 1;
+  min-width: 180px;
+  padding: 0.35rem 0.6rem;
+  font-size: 0.85rem;
+}
+
 .status-pill {
   padding: 0.12rem 0.5rem;
   border-radius: 999px;

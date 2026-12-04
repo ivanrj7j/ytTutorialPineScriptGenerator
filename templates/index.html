@@ -177,8 +177,11 @@
               <div class="history-main">
                 <div class="history-title">
                   <span class="status-pill {{ item.status }}">{{ item.status }}</span>
-                  <strong>{{ item.video_id or item.video_url }}</strong>
-                  <span class="history-meta-inline">· {{ item.provider }} · {{ item.script_type }}</span>
+                  <strong class="history-name">{{ item.video_title or item.video_id or item.video_url }}</strong>
+                  <span class="history-meta-inline">
+                    {% if item.video_title and item.video_id %} ({{ item.video_id }}){% endif %}
+                    · {{ item.provider }} · {{ item.script_type }}
+                  </span>
                 </div>
                 <div class="history-sub">
                   {{ item.created_at }}
@@ -188,6 +191,14 @@
                 </div>
               </div>
               <div class="history-actions">
+                <button
+                  type="button"
+                  class="btn-secondary history-rename-btn"
+                  data-id="{{ item.id }}"
+                  data-title="{{ item.video_title or item.video_id or '' }}"
+                >
+                  Rename
+                </button>
                 <button type="button" class="btn-secondary history-load-btn" data-id="{{ item.id }}">Load</button>
                 <button type="button" class="btn-secondary btn-danger history-del-btn" data-id="{{ item.id }}">Delete</button>
               </div>
@@ -535,7 +546,9 @@
 
       historyList.innerHTML = items
         .map((item) => {
-          const title = escapeHtml(item.video_id || item.video_url);
+          const displayName = item.video_title || item.video_id || item.video_url;
+          const title = escapeHtml(displayName);
+          const idTag = item.video_title && item.video_id ? ` (${escapeHtml(item.video_id)})` : "";
           const words = item.transcript_words ? ` · ${item.transcript_words} words` : "";
           const dur = item.duration_seconds ? ` · ${item.duration_seconds}s` : "";
           const err = item.error_message
@@ -546,12 +559,13 @@
               <div class="history-main">
                 <div class="history-title">
                   <span class="status-pill ${escapeHtml(item.status)}">${escapeHtml(item.status)}</span>
-                  <strong>${title}</strong>
-                  <span class="history-meta-inline">· ${escapeHtml(item.provider)} · ${escapeHtml(item.script_type)}</span>
+                  <strong class="history-name">${title}</strong>
+                  <span class="history-meta-inline">${idTag} · ${escapeHtml(item.provider)} · ${escapeHtml(item.script_type)}</span>
                 </div>
                 <div class="history-sub">${escapeHtml(item.created_at)}${words}${dur}${err}</div>
               </div>
               <div class="history-actions">
+                <button type="button" class="btn-secondary history-rename-btn" data-id="${item.id}" data-title="${escapeHtml(item.video_title || item.video_id || "")}">Rename</button>
                 <button type="button" class="btn-secondary history-load-btn" data-id="${item.id}">Load</button>
                 <button type="button" class="btn-secondary btn-danger history-del-btn" data-id="${item.id}">Delete</button>
               </div>
@@ -559,6 +573,15 @@
           `;
         })
         .join("");
+    }
+
+    async function saveHistoryRename(id, newTitle) {
+      const res = await fetch(`/api/history/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ video_title: newTitle }),
+      });
+      if (res.ok) refreshHistory();
     }
 
     async function refreshHistory() {
@@ -571,6 +594,44 @@
     }
 
     historyList.addEventListener("click", async (e) => {
+      const renameBtn = e.target.closest(".history-rename-btn");
+      if (renameBtn) {
+        const id = renameBtn.dataset.id;
+        const itemEl = renameBtn.closest(".history-item");
+        const titleContainer = itemEl.querySelector(".history-title");
+        if (titleContainer.querySelector(".history-rename-form")) return;
+
+        const currentTitle = renameBtn.dataset.title || "";
+        const editForm = document.createElement("div");
+        editForm.className = "history-rename-form";
+        editForm.innerHTML = `
+          <input type="text" class="history-rename-input" value="${escapeHtml(currentTitle)}" placeholder="Enter custom name...">
+          <button type="button" class="btn-secondary history-save-btn">Save</button>
+          <button type="button" class="btn-secondary history-cancel-btn">Cancel</button>
+        `;
+        titleContainer.appendChild(editForm);
+
+        const input = editForm.querySelector(".history-rename-input");
+        input.focus();
+        input.select();
+
+        editForm.querySelector(".history-save-btn").addEventListener("click", () => {
+          saveHistoryRename(id, input.value);
+        });
+        editForm.querySelector(".history-cancel-btn").addEventListener("click", () => {
+          editForm.remove();
+        });
+        input.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter") {
+            ev.preventDefault();
+            saveHistoryRename(id, input.value);
+          } else if (ev.key === "Escape") {
+            editForm.remove();
+          }
+        });
+        return;
+      }
+
       const loadBtn = e.target.closest(".history-load-btn");
       if (loadBtn) {
         const id = loadBtn.dataset.id;
