@@ -1,0 +1,716 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>YT → Pine Script Studio</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div>
+        <h1>YT → Pine Script Studio</h1>
+        <p class="subtitle">Extract YouTube trading tutorials into TradingView Pine Script v5 via LangGraph</p>
+      </div>
+      <span class="badge">3-Node LangGraph</span>
+    </header>
+
+    <section class="card form-card">
+      <form id="generate-form">
+        <div class="field">
+          <label for="video_url">YouTube Video URL or ID</label>
+          <input
+            type="text"
+            id="video_url"
+            name="video_url"
+            placeholder="https://www.youtube.com/watch?v=..."
+            required
+          >
+        </div>
+
+        <div class="row">
+          <div class="field">
+            <label for="provider">LLM Provider</label>
+            <select id="provider" name="provider">
+              {% for p in providers %}
+                <option value="{{ p.key }}" {% if p.is_default %}selected{% endif %}>
+                  {{ p.display_name }}{% if not p.configured %} — key not set{% endif %}
+                </option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="script_type">Pine Script Type</label>
+            <select id="script_type" name="script_type">
+              <option value="auto" selected>Auto (Indicator or Strategy)</option>
+              <option value="indicator">Indicator</option>
+              <option value="strategy">Strategy (Backtest)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="field">
+            <label for="plan_model_choice">Planning Model (Node 2)</label>
+            <select id="plan_model_choice" name="plan_model_choice"></select>
+          </div>
+
+          <div class="field">
+            <label for="code_model_choice">Coding Model (Node 3)</label>
+            <select id="code_model_choice" name="code_model_choice"></select>
+          </div>
+        </div>
+        <div class="model-hint">
+          Cleaning (Node 1) &amp; defaults use the lowest-cost model (<strong>{{ clean_model }}</strong>). Upgrade Planning or Coding above anytime.
+        </div>
+
+        <button type="submit" id="submit-btn" class="btn-primary">
+          <span id="btn-text">Generate Pine Script</span>
+        </button>
+      </form>
+
+      <div id="error-box" class="alert error hidden" role="alert">
+        <strong>Error:</strong> <span id="error-text"></span>
+      </div>
+    </section>
+
+    <section id="progress-card" class="card progress-card hidden">
+      <div class="progress-top">
+        <div>
+          <div class="progress-label" id="current-status">Initializing pipeline...</div>
+          <div class="progress-meta" id="transcript-meta">Waiting for transcript...</div>
+        </div>
+        <div class="progress-badges">
+          <button
+            type="button"
+            id="download-transcript-live-btn"
+            class="btn-secondary hidden"
+          >
+            Download Transcript (.txt)
+          </button>
+          <div class="eta-pill" id="eta-pill">ETA: calculating...</div>
+        </div>
+      </div>
+
+      <div class="progress-track">
+        <div class="progress-fill" id="progress-fill" style="width: 0%"></div>
+      </div>
+
+      <div class="steps-grid">
+        <div class="step-item" id="step-transcript" data-step="transcript">
+          <span class="step-dot">1</span>
+          <div>
+            <div class="step-title">Download Transcript</div>
+            <div class="step-sub">youtube-transcript-api</div>
+          </div>
+        </div>
+        <div class="step-item" id="step-clean_transcript" data-step="clean_transcript">
+          <span class="step-dot">2</span>
+          <div>
+            <div class="step-title">Clean Transcript</div>
+            <div class="step-sub">Node 1 · {{ clean_model }}</div>
+          </div>
+        </div>
+        <div class="step-item" id="step-plan_steps" data-step="plan_steps">
+          <span class="step-dot">3</span>
+          <div>
+            <div class="step-title">Plan Steps</div>
+            <div class="step-sub">Node 2 · Strategy blueprint</div>
+          </div>
+        </div>
+        <div class="step-item" id="step-generate_pinescript" data-step="generate_pinescript">
+          <span class="step-dot">4</span>
+          <div>
+            <div class="step-title">Generate Pine Script</div>
+            <div class="step-sub">Node 3 · From step plan</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="activity-header">Live Activity Log</div>
+      <ul id="activity-log" class="activity-log"></ul>
+    </section>
+
+    <section id="results-card" class="card results-card hidden">
+      <div class="tabs-header">
+        <div class="tabs" role="tablist">
+          <button class="tab active" data-tab="pine">Pine Script</button>
+          <button class="tab" data-tab="steps">Step-by-Step Plan</button>
+          <button class="tab" data-tab="cleaned">Cleaned Transcript</button>
+          <button class="tab" data-tab="raw">Raw Transcript</button>
+        </div>
+        <div class="actions">
+          <button type="button" id="download-transcript-btn" class="btn-secondary">Download Transcript</button>
+          <button type="button" id="copy-btn" class="btn-secondary">Copy Script</button>
+          <button type="button" id="download-btn" class="btn-secondary">Download .pine</button>
+        </div>
+      </div>
+
+      <div id="tab-pine" class="tab-panel active">
+        <pre class="pine-pre"><code id="pine-output"></code></pre>
+      </div>
+      <div id="tab-steps" class="tab-panel">
+        <div class="markdown-body" id="steps-output"></div>
+      </div>
+      <div id="tab-cleaned" class="tab-panel">
+        <div class="markdown-body" id="cleaned-output"></div>
+      </div>
+      <div id="tab-raw" class="tab-panel">
+        <pre class="prose-pre" id="raw-output"></pre>
+      </div>
+    </section>
+
+    <section id="history-card" class="card history-card">
+      <div class="history-header">
+        <div>
+          <h2>History</h2>
+          <p class="subtitle">Saved runs stored in SQLite</p>
+        </div>
+        <button type="button" id="refresh-history-btn" class="btn-secondary">Refresh</button>
+      </div>
+      <div id="history-list" class="history-list">
+        {% if history %}
+          {% for item in history %}
+            <div class="history-item" data-id="{{ item.id }}">
+              <div class="history-main">
+                <div class="history-title">
+                  <span class="status-pill {{ item.status }}">{{ item.status }}</span>
+                  <strong>{{ item.video_id or item.video_url }}</strong>
+                  <span class="history-meta-inline">· {{ item.provider }} · {{ item.script_type }}</span>
+                </div>
+                <div class="history-sub">
+                  {{ item.created_at }}
+                  {% if item.transcript_words %} · {{ item.transcript_words }} words{% endif %}
+                  {% if item.duration_seconds %} · {{ item.duration_seconds }}s{% endif %}
+                  {% if item.error_message %} · <span class="text-error">{{ item.error_message }}</span>{% endif %}
+                </div>
+              </div>
+              <div class="history-actions">
+                <button type="button" class="btn-secondary history-load-btn" data-id="{{ item.id }}">Load</button>
+                <button type="button" class="btn-secondary btn-danger history-del-btn" data-id="{{ item.id }}">Delete</button>
+              </div>
+            </div>
+          {% endfor %}
+        {% else %}
+          <p class="empty-history">No saved runs yet. Generate a Pine Script above to record your first run.</p>
+        {% endif %}
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const PROVIDERS = {{ providers | tojson }};
+    const providerSelect = document.getElementById("provider");
+    const planModelSelect = document.getElementById("plan_model_choice");
+    const codeModelSelect = document.getElementById("code_model_choice");
+    const form = document.getElementById("generate-form");
+    const submitBtn = document.getElementById("submit-btn");
+    const btnText = document.getElementById("btn-text");
+    const errorBox = document.getElementById("error-box");
+    const errorText = document.getElementById("error-text");
+    const progressCard = document.getElementById("progress-card");
+    const currentStatus = document.getElementById("current-status");
+    const transcriptMeta = document.getElementById("transcript-meta");
+    const etaPill = document.getElementById("eta-pill");
+    const progressFill = document.getElementById("progress-fill");
+    const activityLog = document.getElementById("activity-log");
+    const downloadTranscriptLiveBtn = document.getElementById("download-transcript-live-btn");
+    const resultsCard = document.getElementById("results-card");
+    const pineOutput = document.getElementById("pine-output");
+    const stepsOutput = document.getElementById("steps-output");
+    const cleanedOutput = document.getElementById("cleaned-output");
+    const rawOutput = document.getElementById("raw-output");
+    const downloadTranscriptBtn = document.getElementById("download-transcript-btn");
+    const copyBtn = document.getElementById("copy-btn");
+    const downloadBtn = document.getElementById("download-btn");
+    const historyList = document.getElementById("history-list");
+    const refreshHistoryBtn = document.getElementById("refresh-history-btn");
+
+    const stepIds = [
+      "step-transcript",
+      "step-clean_transcript",
+      "step-plan_steps",
+      "step-generate_pinescript",
+    ];
+
+    let currentVideoId = "strategy";
+    let currentTranscript = "";
+    let currentPineScript = "";
+    let etaRemaining = null;
+    let etaTimer = null;
+    let lastActiveStepId = "step-transcript";
+
+    function downloadTextFile(filename, content) {
+      const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function formatEta(seconds) {
+      if (seconds === null || seconds === undefined) return "ETA: calculating...";
+      if (seconds <= 0) return "ETA: 0s (Done)";
+      if (seconds < 60) return `Est. remaining: ~${seconds}s`;
+      const mins = Math.floor(seconds / 60);
+      const secs = seconds % 60;
+      return `Est. remaining: ~${mins}m ${secs}s`;
+    }
+
+    function stopEtaTimer() {
+      if (etaTimer) {
+        clearInterval(etaTimer);
+        etaTimer = null;
+      }
+    }
+
+    function startEtaTimer(initialSeconds) {
+      stopEtaTimer();
+      etaRemaining = initialSeconds;
+      etaPill.textContent = formatEta(etaRemaining);
+      if (etaRemaining === null || etaRemaining <= 0) return;
+
+      etaTimer = setInterval(() => {
+        if (etaRemaining > 1) {
+          etaRemaining -= 1;
+          etaPill.textContent = formatEta(etaRemaining);
+        }
+      }, 1000);
+    }
+
+    function appendLog(message, isError = false) {
+      const li = document.createElement("li");
+      const now = new Date().toLocaleTimeString([], { hour12: false });
+      li.textContent = `[${now}] ${message}`;
+      if (isError) li.classList.add("log-error");
+      activityLog.appendChild(li);
+      activityLog.scrollTop = activityLog.scrollHeight;
+    }
+
+    function setStepState(id, state) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.classList.remove("active", "done", "error");
+      if (state) el.classList.add(state);
+      if (state === "active") lastActiveStepId = id;
+    }
+
+    function resetProgressUI() {
+      stopEtaTimer();
+      currentTranscript = "";
+      lastActiveStepId = "step-transcript";
+      downloadTranscriptLiveBtn.classList.add("hidden");
+      progressCard.classList.remove("hidden", "has-error");
+      progressFill.classList.remove("error");
+      progressFill.style.width = "0%";
+      currentStatus.textContent = "Starting pipeline...";
+      transcriptMeta.textContent = "Waiting for transcript download...";
+      etaPill.textContent = "ETA: calculating...";
+      activityLog.innerHTML = "";
+      stepIds.forEach((id) => setStepState(id, null));
+    }
+
+    function renderInlineMarkdown(escapedText) {
+      return escapedText
+        .replace(/`([^`]+)`/g, "<code>$1</code>")
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/\*([^*]+)\*/g, "<em>$1</em>");
+    }
+
+    function renderMarkdown(md) {
+      if (!md) return "";
+      const codeBlocks = [];
+      const withPlaceholders = String(md).replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
+        const idx = codeBlocks.length;
+        codeBlocks.push(`<pre class="md-code"><code>${escapeHtml(code.trimEnd())}</code></pre>`);
+        return `\n@@CODEBLOCK_${idx}@@\n`;
+      });
+
+      const lines = withPlaceholders.split(/\r?\n/);
+      const out = [];
+      let listType = null;
+
+      function closeList() {
+        if (listType) {
+          out.push(listType === "ol" ? "</ol>" : "</ul>");
+          listType = null;
+        }
+      }
+
+      for (const rawLine of lines) {
+        const trimmed = rawLine.trim();
+        const blockMatch = /^@@CODEBLOCK_(\d+)@@$/.exec(trimmed);
+        if (blockMatch) {
+          closeList();
+          out.push(codeBlocks[Number(blockMatch[1])]);
+          continue;
+        }
+        if (!trimmed) {
+          closeList();
+          continue;
+        }
+
+        const headingMatch = /^(#{1,4})\s+(.*)$/.exec(trimmed);
+        if (headingMatch) {
+          closeList();
+          const level = headingMatch[1].length;
+          out.push(`<h${level}>${renderInlineMarkdown(escapeHtml(headingMatch[2]))}</h${level}>`);
+          continue;
+        }
+
+        const ulMatch = /^[-*+]\s+(.*)$/.exec(trimmed);
+        if (ulMatch) {
+          if (listType !== "ul") {
+            closeList();
+            out.push("<ul>");
+            listType = "ul";
+          }
+          out.push(`<li>${renderInlineMarkdown(escapeHtml(ulMatch[1]))}</li>`);
+          continue;
+        }
+
+        const olMatch = /^\d+[.)]\s+(.*)$/.exec(trimmed);
+        if (olMatch) {
+          if (listType !== "ol") {
+            closeList();
+            out.push("<ol>");
+            listType = "ol";
+          }
+          out.push(`<li>${renderInlineMarkdown(escapeHtml(olMatch[1]))}</li>`);
+          continue;
+        }
+
+        const quoteMatch = /^>\s?(.*)$/.exec(trimmed);
+        if (quoteMatch) {
+          closeList();
+          out.push(`<blockquote>${renderInlineMarkdown(escapeHtml(quoteMatch[1]))}</blockquote>`);
+          continue;
+        }
+
+        closeList();
+        out.push(`<p>${renderInlineMarkdown(escapeHtml(trimmed))}</p>`);
+      }
+
+      closeList();
+      return out.join("\n");
+    }
+
+    function highlightPineScript(code) {
+      if (!code) return "";
+      const tokenRegex =
+        /(\/\/@[^\n]*)|(\/\/[^\n]*)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|\b(indicator|strategy|library|import|export|if|else|for|while|switch|var|varip|true|false|na|and|or|not|to|by|in|return|type|method)\b|\b((?:ta|strategy|input|math|str|request|color|line|label|box|table|array|matrix|map|ticker|timeframe|syminfo)\.[A-Za-z_]\w*|plot|plotshape|plotchar|plotcandle|plotbar|bgcolor|fill|hline|alert|alertcondition|nz|na|fixnan|close|open|high|low|volume|hl2|hlc3|ohlc4|bar_index|time|timenow)\b|\b(\d+(?:\.\d+)?)\b/g;
+
+      let result = "";
+      let lastIndex = 0;
+      let match;
+
+      while ((match = tokenRegex.exec(code)) !== null) {
+        if (match.index > lastIndex) {
+          result += escapeHtml(code.slice(lastIndex, match.index));
+        }
+        const [full, directive, comment, str, kw, builtin, num] = match;
+        let cls = "";
+        if (directive) cls = "tok-directive";
+        else if (comment) cls = "tok-comment";
+        else if (str) cls = "tok-string";
+        else if (kw) cls = "tok-keyword";
+        else if (builtin) cls = "tok-builtin";
+        else if (num) cls = "tok-number";
+
+        result += cls ? `<span class="${cls}">${escapeHtml(full)}</span>` : escapeHtml(full);
+        lastIndex = tokenRegex.lastIndex;
+      }
+
+      if (lastIndex < code.length) {
+        result += escapeHtml(code.slice(lastIndex));
+      }
+      return result;
+    }
+
+    function populateResults(data) {
+      currentVideoId = data.video_id || "strategy";
+      currentTranscript = data.raw_transcript || "";
+      currentPineScript = data.pine_script || "";
+      pineOutput.innerHTML = highlightPineScript(currentPineScript);
+      stepsOutput.innerHTML = renderMarkdown(data.implementation_steps || "");
+      cleanedOutput.innerHTML = renderMarkdown(data.cleaned_transcript || "");
+      rawOutput.textContent = currentTranscript;
+      downloadTranscriptBtn.disabled = !currentTranscript;
+      resultsCard.classList.remove("hidden");
+    }
+
+    function handleProgressEvent(evt) {
+      if (evt.video_id) {
+        currentVideoId = evt.video_id;
+      }
+
+      if (evt.raw_transcript) {
+        currentTranscript = evt.raw_transcript;
+        downloadTranscriptLiveBtn.classList.remove("hidden");
+      }
+
+      if (evt.transcript_chars !== null && evt.transcript_chars !== undefined) {
+        const chunkInfo = evt.total_chunks
+          ? ` · ${evt.total_chunks} chunk${evt.total_chunks === 1 ? "" : "s"}`
+          : "";
+        transcriptMeta.textContent =
+          `Transcript: ${evt.transcript_words.toLocaleString()} words (${evt.transcript_chars.toLocaleString()} chars${chunkInfo})`;
+      }
+
+      if (typeof evt.progress_pct === "number") {
+        progressFill.style.width = `${evt.progress_pct}%`;
+      }
+
+      if (evt.message) {
+        currentStatus.textContent = evt.message;
+        appendLog(evt.message);
+      }
+
+      if (evt.stage === "downloading_transcript") {
+        setStepState("step-transcript", "active");
+        etaPill.textContent = "ETA: calculating after download...";
+      } else if (evt.stage === "transcript_downloaded") {
+        setStepState("step-transcript", "done");
+        startEtaTimer(evt.eta_seconds);
+      } else if (evt.stage === "clean_transcript") {
+        setStepState("step-clean_transcript", "active");
+        startEtaTimer(evt.eta_seconds);
+      } else if (evt.stage === "clean_transcript_done") {
+        setStepState("step-clean_transcript", "done");
+        startEtaTimer(evt.eta_seconds);
+      } else if (evt.stage === "plan_steps") {
+        setStepState("step-plan_steps", "active");
+        startEtaTimer(evt.eta_seconds);
+      } else if (evt.stage === "plan_steps_done") {
+        setStepState("step-plan_steps", "done");
+        startEtaTimer(evt.eta_seconds);
+      } else if (evt.stage === "generate_pinescript") {
+        setStepState("step-generate_pinescript", "active");
+        startEtaTimer(evt.eta_seconds);
+      } else if (evt.stage === "generate_pinescript_done") {
+        setStepState("step-generate_pinescript", "done");
+        stopEtaTimer();
+        etaPill.textContent = "ETA: 0s (Done)";
+      } else if (evt.type === "complete") {
+        stopEtaTimer();
+        stepIds.forEach((id) => setStepState(id, "done"));
+        progressFill.style.width = "100%";
+        etaPill.textContent = "ETA: 0s (Done)";
+        populateResults(evt.result);
+        refreshHistory();
+      }
+    }
+
+    function showFailure(message) {
+      stopEtaTimer();
+      progressCard.classList.add("has-error");
+      progressFill.classList.add("error");
+      setStepState(lastActiveStepId, "error");
+      currentStatus.textContent = "Pipeline stopped due to an error";
+      etaPill.textContent = "Failed";
+      appendLog(`ERROR: ${message}`, true);
+      errorText.textContent = message;
+      errorBox.classList.remove("hidden");
+      refreshHistory();
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function renderHistory(items) {
+      if (!items || !items.length) {
+        historyList.innerHTML =
+          '<p class="empty-history">No saved runs yet. Generate a Pine Script above to record your first run.</p>';
+        return;
+      }
+
+      historyList.innerHTML = items
+        .map((item) => {
+          const title = escapeHtml(item.video_id || item.video_url);
+          const words = item.transcript_words ? ` · ${item.transcript_words} words` : "";
+          const dur = item.duration_seconds ? ` · ${item.duration_seconds}s` : "";
+          const err = item.error_message
+            ? ` · <span class="text-error">${escapeHtml(item.error_message)}</span>`
+            : "";
+          return `
+            <div class="history-item" data-id="${item.id}">
+              <div class="history-main">
+                <div class="history-title">
+                  <span class="status-pill ${escapeHtml(item.status)}">${escapeHtml(item.status)}</span>
+                  <strong>${title}</strong>
+                  <span class="history-meta-inline">· ${escapeHtml(item.provider)} · ${escapeHtml(item.script_type)}</span>
+                </div>
+                <div class="history-sub">${escapeHtml(item.created_at)}${words}${dur}${err}</div>
+              </div>
+              <div class="history-actions">
+                <button type="button" class="btn-secondary history-load-btn" data-id="${item.id}">Load</button>
+                <button type="button" class="btn-secondary btn-danger history-del-btn" data-id="${item.id}">Delete</button>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    async function refreshHistory() {
+      try {
+        const res = await fetch("/api/history");
+        if (!res.ok) return;
+        const data = await res.json();
+        renderHistory(data.items || []);
+      } catch (_) {}
+    }
+
+    historyList.addEventListener("click", async (e) => {
+      const loadBtn = e.target.closest(".history-load-btn");
+      if (loadBtn) {
+        const id = loadBtn.dataset.id;
+        const res = await fetch(`/api/history/${id}`);
+        if (!res.ok) return;
+        const record = await res.json();
+        errorBox.classList.add("hidden");
+        document.getElementById("video_url").value = record.video_url || "";
+        if (record.error_message && record.status === "error") {
+          errorText.textContent = record.error_message;
+          errorBox.classList.remove("hidden");
+        }
+        if (record.pine_script || record.raw_transcript) {
+          populateResults(record);
+        }
+        return;
+      }
+
+      const delBtn = e.target.closest(".history-del-btn");
+      if (delBtn) {
+        const id = delBtn.dataset.id;
+        const res = await fetch(`/api/history/${id}`, { method: "DELETE" });
+        if (res.ok) refreshHistory();
+      }
+    });
+
+    refreshHistoryBtn.addEventListener("click", refreshHistory);
+
+    function updateModelOptions() {
+      const selectedKey = providerSelect.value;
+      const spec = PROVIDERS.find((p) => p.key === selectedKey);
+      const options = (spec && spec.model_options) || [];
+      const html = options
+        .map((opt) => `<option value="${escapeHtml(opt.value)}">${escapeHtml(opt.label)}</option>`)
+        .join("");
+      planModelSelect.innerHTML = html;
+      codeModelSelect.innerHTML = html;
+    }
+
+    providerSelect.addEventListener("change", updateModelOptions);
+    updateModelOptions();
+
+    document.querySelectorAll(".tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
+        document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+        tab.classList.add("active");
+        document.getElementById(`tab-${tab.dataset.tab}`).classList.add("active");
+      });
+    });
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      errorBox.classList.add("hidden");
+      resultsCard.classList.add("hidden");
+      resetProgressUI();
+      submitBtn.disabled = true;
+      btnText.textContent = "Running Pipeline...";
+
+      try {
+        const [planModel, planThinking] = (planModelSelect.value || "|").split("|");
+        const [codeModel, codeThinking] = (codeModelSelect.value || "|").split("|");
+        const res = await fetch("/api/generate-stream", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            video_url: document.getElementById("video_url").value,
+            provider: document.getElementById("provider").value,
+            plan_model: planModel || null,
+            plan_thinking_level: planThinking || null,
+            code_model: codeModel || null,
+            code_thinking_level: codeThinking || null,
+            script_type: document.getElementById("script_type").value,
+          }),
+        });
+
+        if (!res.ok) {
+          let errMsg = `Request failed (${res.status})`;
+          try {
+            const errJson = await res.json();
+            if (errJson.error) errMsg = errJson.error;
+          } catch (_) {}
+          throw new Error(errMsg);
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+
+          const chunks = buffer.split("\n\n");
+          buffer = chunks.pop() || "";
+
+          for (const chunk of chunks) {
+            const line = chunk
+              .split("\n")
+              .find((l) => l.startsWith("data: "));
+            if (!line) continue;
+
+            const evt = JSON.parse(line.slice(6));
+            if (evt.type === "error") {
+              throw new Error(evt.error || "An unknown error occurred.");
+            }
+            handleProgressEvent(evt);
+          }
+        }
+      } catch (err) {
+        showFailure(err.message || "Unexpected error while running pipeline.");
+      } finally {
+        stopEtaTimer();
+        submitBtn.disabled = false;
+        btnText.textContent = "Generate Pine Script";
+      }
+    });
+
+    downloadTranscriptLiveBtn.addEventListener("click", () => {
+      if (currentTranscript) {
+        downloadTextFile(`${currentVideoId || "video"}_transcript.txt`, currentTranscript);
+      }
+    });
+
+    downloadTranscriptBtn.addEventListener("click", () => {
+      if (currentTranscript) {
+        downloadTextFile(`${currentVideoId || "video"}_transcript.txt`, currentTranscript);
+      }
+    });
+
+    copyBtn.addEventListener("click", async () => {
+      await navigator.clipboard.writeText(currentPineScript);
+      copyBtn.textContent = "Copied!";
+      setTimeout(() => { copyBtn.textContent = "Copy Script"; }, 1500);
+    });
+
+    downloadBtn.addEventListener("click", () => {
+      downloadTextFile(`${currentVideoId || "strategy"}.pine`, currentPineScript);
+    });
+  </script>
+</body>
+</html>
