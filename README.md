@@ -18,16 +18,24 @@ Node 2: plan_steps        (Selectable Planning model, lowest-cost default)
    │
    ▼
 Node 3: generate_pinescript (Selectable Coding model, uses the plan + programmatic header)
+   │
+   ▼
+Node 4: generate_guide      (Lowest-cost model: English theory, usage & code walkthrough)
+   │
+   ▼ (optional, when non-English language like Malayalam is selected)
+Node 5: translate_guide     (Lowest-cost model: translates English guide directly)
 ```
 
 ### Features
-- **3-Node LangGraph Pipeline**:
+- **LangGraph Pipeline**:
   1. `clean_transcript` filters intros, sponsor reads, and filler in overlapping chunks sized from a static model ingestion profile (`MODEL_INGESTION_PROFILES`) using the lowest-tier model (`gemini-3.5-flash-lite` by default).
   2. `plan_steps` produces a structured step-by-step Pine Script v5 implementation blueprint.
   3. `generate_pinescript` generates Pine Script v5 directly from the step-by-step plan and programmatically prepends **Source / Credit**, **Cleaned Transcript**, and **Step-by-Step Implementation Plan** comment sections right after `//@version=5`.
+  4. `generate_guide` writes an English Markdown User Guide explaining the underlying **trading theory**, how to read/use the TradingView output, and what each part of the generated code does.
+  5. `translate_guide` (conditional) translates the English User Guide into the selected language (e.g. **Malayalam**) using the lowest-cost model so no extra thinking time is spent regenerating from scratch.
 - **Multi-Provider Support**: Supports **Google Gemini** (default), **OpenAI**, and **Anthropic Claude**, with separate dropdowns for Planning and Coding models (lowest-cost defaults across the board).
 - **Live Progress, ETA & Terminal Logs**: Streams transcript download status, active LangGraph node, chunk progress, transcript-length-based ETA countdown, and errors to both the web UI (via SSE) and the terminal.
-- **Rich Output Viewer**: Pine Script token colorization, Markdown rendering for the Step-by-Step Plan and Cleaned Transcript, one-click Copy, Download `.pine`, and immediate Download `.txt` for the raw transcript.
+- **Rich Output Viewer**: Pine Script token colorization, Markdown rendering for the User Guide (English & translated), Step-by-Step Plan, and Cleaned Transcript, one-click Copy, Download `.pine`, Download Guide as portable Unicode `.pdf` (bundled Noto Sans & Noto Sans Malayalam fonts), and immediate Download `.txt` for the raw transcript.
 - **SQLite History**: Saves completed and failed runs locally in `data/history.db` with Load, inline Rename, and Delete actions.
 
 ---

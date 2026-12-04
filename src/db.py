@@ -48,6 +48,9 @@ def init_db(db_path: str | Path | None = None) -> None:
                 cleaned_transcript TEXT,
                 implementation_steps TEXT,
                 pine_script TEXT,
+                user_guide TEXT,
+                guide_language TEXT,
+                translated_guide TEXT,
                 error_message TEXT
             )
             """
@@ -58,6 +61,12 @@ def init_db(db_path: str | Path | None = None) -> None:
         }
         if "video_title" not in cols:
             conn.execute("ALTER TABLE generations ADD COLUMN video_title TEXT")
+        if "user_guide" not in cols:
+            conn.execute("ALTER TABLE generations ADD COLUMN user_guide TEXT")
+        if "guide_language" not in cols:
+            conn.execute("ALTER TABLE generations ADD COLUMN guide_language TEXT")
+        if "translated_guide" not in cols:
+            conn.execute("ALTER TABLE generations ADD COLUMN translated_guide TEXT")
         conn.commit()
 
 
@@ -76,6 +85,9 @@ def save_generation(
     cleaned_transcript: str | None = None,
     implementation_steps: str | None = None,
     pine_script: str | None = None,
+    user_guide: str | None = None,
+    guide_language: str | None = None,
+    translated_guide: str | None = None,
     error_message: str | None = None,
     db_path: str | Path | None = None,
 ) -> int:
@@ -90,8 +102,8 @@ def save_generation(
                 created_at, video_url, video_id, video_title, provider, script_type, status,
                 transcript_chars, transcript_words, duration_seconds,
                 raw_transcript, cleaned_transcript, implementation_steps,
-                pine_script, error_message
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                pine_script, user_guide, guide_language, translated_guide, error_message
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 created_at,
@@ -108,6 +120,9 @@ def save_generation(
                 cleaned_transcript,
                 implementation_steps,
                 pine_script,
+                user_guide,
+                guide_language,
+                translated_guide,
                 error_message,
             ),
         )
@@ -123,7 +138,7 @@ def list_generations(limit: int = 50, db_path: str | Path | None = None) -> list
             """
             SELECT
                 id, created_at, video_url, video_id, video_title, provider, script_type, status,
-                transcript_chars, transcript_words, duration_seconds, error_message
+                guide_language, transcript_chars, transcript_words, duration_seconds, error_message
             FROM generations
             ORDER BY id DESC
             LIMIT ?

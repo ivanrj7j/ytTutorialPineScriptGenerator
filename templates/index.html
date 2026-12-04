@@ -13,7 +13,7 @@
         <h1>YT → Pine Script Studio</h1>
         <p class="subtitle">Extract YouTube trading tutorials into TradingView Pine Script v5 via LangGraph</p>
       </div>
-      <span class="badge">3-Node LangGraph</span>
+      <span class="badge">4-Node LangGraph</span>
     </header>
 
     <section class="card form-card">
@@ -47,6 +47,14 @@
               <option value="auto" selected>Auto (Indicator or Strategy)</option>
               <option value="indicator">Indicator</option>
               <option value="strategy">Strategy (Backtest)</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="guide_language">User Guide Language</label>
+            <select id="guide_language" name="guide_language">
+              <option value="english" selected>English (Default)</option>
+              <option value="malayalam">Malayalam (മലയാളം)</option>
             </select>
           </div>
         </div>
@@ -127,6 +135,20 @@
             <div class="step-sub">Node 3 · From step plan</div>
           </div>
         </div>
+        <div class="step-item" id="step-generate_guide" data-step="generate_guide">
+          <span class="step-dot">5</span>
+          <div>
+            <div class="step-title">User Guide (English)</div>
+            <div class="step-sub">Node 4 · {{ clean_model }}</div>
+          </div>
+        </div>
+        <div class="step-item hidden" id="step-translate_guide" data-step="translate_guide">
+          <span class="step-dot">6</span>
+          <div>
+            <div class="step-title">Translate Guide</div>
+            <div class="step-sub">Node 5 · {{ clean_model }}</div>
+          </div>
+        </div>
       </div>
 
       <div class="activity-header">Live Activity Log</div>
@@ -137,12 +159,15 @@
       <div class="tabs-header">
         <div class="tabs" role="tablist">
           <button class="tab active" data-tab="pine">Pine Script</button>
+          <button class="tab" data-tab="guide">User Guide (English)</button>
+          <button class="tab hidden" id="translated-guide-tab-btn" data-tab="translated_guide">User Guide (Translated)</button>
           <button class="tab" data-tab="steps">Step-by-Step Plan</button>
           <button class="tab" data-tab="cleaned">Cleaned Transcript</button>
           <button class="tab" data-tab="raw">Raw Transcript</button>
         </div>
         <div class="actions">
           <button type="button" id="download-transcript-btn" class="btn-secondary">Download Transcript</button>
+          <button type="button" id="download-guide-pdf-btn" class="btn-secondary">Download Guide (.pdf)</button>
           <button type="button" id="copy-btn" class="btn-secondary">Copy Script</button>
           <button type="button" id="download-btn" class="btn-secondary">Download .pine</button>
         </div>
@@ -150,6 +175,12 @@
 
       <div id="tab-pine" class="tab-panel active">
         <pre class="pine-pre"><code id="pine-output"></code></pre>
+      </div>
+      <div id="tab-guide" class="tab-panel">
+        <div class="markdown-body" id="guide-output"></div>
+      </div>
+      <div id="tab-translated_guide" class="tab-panel">
+        <div class="markdown-body" id="translated-guide-output"></div>
       </div>
       <div id="tab-steps" class="tab-panel">
         <div class="markdown-body" id="steps-output"></div>
@@ -212,10 +243,12 @@
   </div>
 
   <script>
+    const GUIDE_LANGUAGES = {{ guide_languages | tojson }};
     const PROVIDERS = {{ providers | tojson }};
     const providerSelect = document.getElementById("provider");
     const planModelSelect = document.getElementById("plan_model_choice");
     const codeModelSelect = document.getElementById("code_model_choice");
+    const guideLanguageSelect = document.getElementById("guide_language");
     const form = document.getElementById("generate-form");
     const submitBtn = document.getElementById("submit-btn");
     const btnText = document.getElementById("btn-text");
@@ -230,10 +263,14 @@
     const downloadTranscriptLiveBtn = document.getElementById("download-transcript-live-btn");
     const resultsCard = document.getElementById("results-card");
     const pineOutput = document.getElementById("pine-output");
+    const guideOutput = document.getElementById("guide-output");
+    const translatedGuideTabBtn = document.getElementById("translated-guide-tab-btn");
+    const translatedGuideOutput = document.getElementById("translated-guide-output");
     const stepsOutput = document.getElementById("steps-output");
     const cleanedOutput = document.getElementById("cleaned-output");
     const rawOutput = document.getElementById("raw-output");
     const downloadTranscriptBtn = document.getElementById("download-transcript-btn");
+    const downloadGuidePdfBtn = document.getElementById("download-guide-pdf-btn");
     const copyBtn = document.getElementById("copy-btn");
     const downloadBtn = document.getElementById("download-btn");
     const historyList = document.getElementById("history-list");
@@ -244,11 +281,17 @@
       "step-clean_transcript",
       "step-plan_steps",
       "step-generate_pinescript",
+      "step-generate_guide",
+      "step-translate_guide",
     ];
 
     let currentVideoId = "strategy";
+    let currentDisplayTitle = "";
     let currentTranscript = "";
     let currentPineScript = "";
+    let currentUserGuide = "";
+    let currentTranslatedGuide = "";
+    let currentGuideLanguage = "english";
     let etaRemaining = null;
     let etaTimer = null;
     let lastActiveStepId = "step-transcript";
@@ -315,6 +358,12 @@
       currentTranscript = "";
       lastActiveStepId = "step-transcript";
       downloadTranscriptLiveBtn.classList.add("hidden");
+      const translateStep = document.getElementById("step-translate_guide");
+      if (guideLanguageSelect.value !== "english") {
+        translateStep.classList.remove("hidden");
+      } else {
+        translateStep.classList.add("hidden");
+      }
       progressCard.classList.remove("hidden", "has-error");
       progressFill.classList.remove("error");
       progressFill.style.width = "0%";
@@ -444,13 +493,34 @@
 
     function populateResults(data) {
       currentVideoId = data.video_id || "strategy";
+      currentDisplayTitle = data.video_title || "";
       currentTranscript = data.raw_transcript || "";
       currentPineScript = data.pine_script || "";
+      currentUserGuide = data.user_guide || "";
+      currentTranslatedGuide = data.translated_guide || "";
+      currentGuideLanguage = (data.guide_language || "english").toLowerCase();
+
       pineOutput.innerHTML = highlightPineScript(currentPineScript);
+      guideOutput.innerHTML = renderMarkdown(currentUserGuide);
+
+      if (currentTranslatedGuide && currentGuideLanguage !== "english") {
+        const langLabel = GUIDE_LANGUAGES[currentGuideLanguage] || currentGuideLanguage;
+        translatedGuideTabBtn.textContent = `User Guide (${langLabel})`;
+        translatedGuideTabBtn.classList.remove("hidden");
+        translatedGuideOutput.innerHTML = renderMarkdown(currentTranslatedGuide);
+      } else {
+        translatedGuideTabBtn.classList.add("hidden");
+        translatedGuideOutput.innerHTML = "";
+        if (translatedGuideTabBtn.classList.contains("active")) {
+          document.querySelector('.tab[data-tab="guide"]').click();
+        }
+      }
+
       stepsOutput.innerHTML = renderMarkdown(data.implementation_steps || "");
       cleanedOutput.innerHTML = renderMarkdown(data.cleaned_transcript || "");
       rawOutput.textContent = currentTranscript;
       downloadTranscriptBtn.disabled = !currentTranscript;
+      downloadGuidePdfBtn.disabled = !currentUserGuide;
       resultsCard.classList.remove("hidden");
     }
 
@@ -504,6 +574,23 @@
         startEtaTimer(evt.eta_seconds);
       } else if (evt.stage === "generate_pinescript_done") {
         setStepState("step-generate_pinescript", "done");
+        startEtaTimer(evt.eta_seconds);
+      } else if (evt.stage === "generate_guide") {
+        setStepState("step-generate_guide", "active");
+        startEtaTimer(evt.eta_seconds);
+      } else if (evt.stage === "generate_guide_done") {
+        setStepState("step-generate_guide", "done");
+        if (evt.eta_seconds > 0) {
+          startEtaTimer(evt.eta_seconds);
+        } else {
+          stopEtaTimer();
+          etaPill.textContent = "ETA: 0s (Done)";
+        }
+      } else if (evt.stage === "translate_guide") {
+        setStepState("step-translate_guide", "active");
+        startEtaTimer(evt.eta_seconds);
+      } else if (evt.stage === "translate_guide_done") {
+        setStepState("step-translate_guide", "done");
         stopEtaTimer();
         etaPill.textContent = "ETA: 0s (Done)";
       } else if (evt.type === "complete") {
@@ -705,6 +792,7 @@
             code_model: codeModel || null,
             code_thinking_level: codeThinking || null,
             script_type: document.getElementById("script_type").value,
+            guide_language: guideLanguageSelect.value,
           }),
         });
 
@@ -760,6 +848,45 @@
     downloadTranscriptBtn.addEventListener("click", () => {
       if (currentTranscript) {
         downloadTextFile(`${currentVideoId || "video"}_transcript.txt`, currentTranscript);
+      }
+    });
+
+    downloadGuidePdfBtn.addEventListener("click", async () => {
+      const viewingTranslated =
+        translatedGuideTabBtn.classList.contains("active") && Boolean(currentTranslatedGuide);
+      const guideContent = viewingTranslated ? currentTranslatedGuide : currentUserGuide;
+      if (!guideContent) return;
+
+      const langSuffix = viewingTranslated ? `_${currentGuideLanguage}` : "";
+      const prevLabel = downloadGuidePdfBtn.textContent;
+      downloadGuidePdfBtn.disabled = true;
+      downloadGuidePdfBtn.textContent = "Generating PDF...";
+      try {
+        const res = await fetch("/api/export-guide-pdf", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            user_guide: guideContent,
+            video_id: currentVideoId,
+            title: currentDisplayTitle || `Pine Script User Guide - ${currentVideoId}`,
+          }),
+        });
+        if (!res.ok) {
+          throw new Error("Failed to export PDF.");
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${currentVideoId || "strategy"}${langSuffix}_user_guide.pdf`;
+        a.click();
+        URL.revokeObjectURL(url);
+      } catch (err) {
+        errorText.textContent = err.message || "PDF export failed.";
+        errorBox.classList.remove("hidden");
+      } finally {
+        downloadGuidePdfBtn.disabled = !currentUserGuide;
+        downloadGuidePdfBtn.textContent = prevLabel;
       }
     });
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import traceback
 from pathlib import Path
 
@@ -19,7 +20,9 @@ from src.db import (
     save_generation,
 )
 from src.graph import iter_pipeline, run_pipeline
+from src.guardrails import SUPPORTED_GUIDE_LANGUAGES
 from src.llm_factory import DEFAULT_GEMINI_CLEAN_MODEL, get_available_providers
+from src.pdf_export import markdown_to_pdf_bytes
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
@@ -35,6 +38,9 @@ def _serialize_result(state: dict, history_id: int | None = None) -> dict:
         "cleaned_transcript": state["cleaned_transcript"],
         "implementation_steps": state["implementation_steps"],
         "pine_script": state["pine_script"],
+        "user_guide": state.get("user_guide", ""),
+        "guide_language": state.get("guide_language", "english"),
+        "translated_guide": state.get("translated_guide", ""),
         "raw_transcript": state["raw_transcript"],
     }
     if history_id is not None:
@@ -50,6 +56,7 @@ def _parse_generate_payload(payload: dict) -> dict[str, str | None]:
         "video_url": (payload.get("video_url") or "").strip(),
         "provider": (payload.get("provider") or os.getenv("DEFAULT_LLM_PROVIDER") or "gemini").strip().lower(),
         "script_type": (payload.get("script_type") or "auto").strip().lower(),
+        "guide_language": (payload.get("guide_language") or "english").strip().lower(),
         "plan_model": (payload.get("plan_model") or "").strip() or fallback_model,
         "plan_thinking_level": (payload.get("plan_thinking_level") or "").strip().upper() or fallback_thinking,
         "code_model": (payload.get("code_model") or "").strip() or fallback_model,
@@ -63,6 +70,7 @@ def index():
     return render_template(
         "index.html",
         providers=get_available_providers(),
+        guide_languages=SUPPORTED_GUIDE_LANGUAGES,
         clean_model=os.getenv("GEMINI_CLEAN_MODEL", DEFAULT_GEMINI_CLEAN_MODEL),
         history=list_generations(limit=25),
     )
@@ -105,6 +113,31 @@ def api_history_delete(record_id: int):
     return jsonify({"deleted": True, "id": record_id})
 
 
+@app.post("/api/export-guide-pdf")
+def api_export_guide_pdf():
+    """Render a Markdown user guide as a downloadable PDF document."""
+    payload = request.get_json(silent=True) or {}
+    user_guide = (payload.get("user_guide") or "").strip()
+    video_id = (payload.get("video_id") or "").strip()
+    title = (payload.get("title") or "").strip() or (
+        f"Pine Script User Guide - {video_id}" if video_id else "Pine Script User Guide"
+    )
+    subtitle = f"YouTube Video ID: {video_id}" if video_id else ""
+
+    if not user_guide:
+        return jsonify({"error": "No user guide content available to export."}), 400
+
+    pdf_bytes = markdown_to_pdf_bytes(user_guide, title=title, subtitle=subtitle)
+    raw_slug = re.sub(r"[^A-Za-z0-9_-]+", "_", video_id or title).strip("_") or "strategy"
+    return Response(
+        pdf_bytes,
+        mimetype="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{raw_slug}_user_guide.pdf"',
+        },
+    )
+
+
 @app.post("/api/generate")
 def api_generate():
     """Run the LangGraph pipeline synchronously and return generated outputs."""
@@ -112,6 +145,7 @@ def api_generate():
     video_url = opts["video_url"] or ""
     provider = opts["provider"] or "gemini"
     script_type = opts["script_type"] or "auto"
+    guide_language = opts["guide_language"] or "english"
 
     if not video_url:
         return jsonify({"error": "Please enter a YouTube video URL or video ID."}), 400
@@ -121,6 +155,7 @@ def api_generate():
             video_url=video_url,
             provider=provider,
             script_type=script_type,
+            guide_language=guide_language,
             plan_model=opts["plan_model"],
             plan_thinking_level=opts["plan_thinking_level"],
             code_model=opts["code_model"],
@@ -162,6 +197,9 @@ def api_generate():
         cleaned_transcript=result["cleaned_transcript"],
         implementation_steps=result["implementation_steps"],
         pine_script=result["pine_script"],
+        user_guide=result.get("user_guide", ""),
+        guide_language=result.get("guide_language", guide_language),
+        translated_guide=result.get("translated_guide", ""),
     )
     return jsonify(_serialize_result(result, history_id=history_id))
 
@@ -173,6 +211,7 @@ def api_generate_stream():
     video_url = opts["video_url"] or ""
     provider = opts["provider"] or "gemini"
     script_type = opts["script_type"] or "auto"
+    guide_language = opts["guide_language"] or "english"
 
     if not video_url:
         return jsonify({"error": "Please enter a YouTube video URL or video ID."}), 400
@@ -189,6 +228,7 @@ def api_generate_stream():
                 video_url=video_url,
                 provider=provider,
                 script_type=script_type,
+                guide_language=guide_language,
                 plan_model=opts["plan_model"],
                 plan_thinking_level=opts["plan_thinking_level"],
                 code_model=opts["code_model"],
@@ -219,6 +259,9 @@ def api_generate_stream():
                         cleaned_transcript=state["cleaned_transcript"],
                         implementation_steps=state["implementation_steps"],
                         pine_script=state["pine_script"],
+                        user_guide=state.get("user_guide", ""),
+                        guide_language=state.get("guide_language", guide_language),
+                        translated_guide=state.get("translated_guide", ""),
                     )
                     out = {
                         **{k: v for k, v in event.items() if k != "result"},
